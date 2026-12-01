@@ -1366,7 +1366,6 @@ Widget buildReceived(List<QueryDocumentSnapshot> all, Set<String> paidIds) {
     );
   }
   Future<void> markChatAsRead() async {
-  Future<void> markChatAsRead() async {
   try {
     var q = await FirebaseFirestore.instance.collection('group_chats')
         .where('groupId', isEqualTo: widget.groupId).get();
@@ -1526,7 +1525,7 @@ Widget buildChat() {
       SizedBox(width: double.infinity, height: 50, child: ElevatedButton(onPressed: () async {
         if (!isExec) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Only executives can change cash round settings"))); return; }
         int amt = int.tryParse(amtC.text) ?? cashGroups[widget.groupId]!.contribution;
-        await FirebaseFirestore.instance.collection('cash_round_settings').doc(widget.groupId).set({'contribution': amt, 'cycle': cycle, 'color': picked.value, 'updatedBy': widget.currentUser['fullName']});
+    await FirebaseFirestore.instance.collection('cash_round_settings').doc(widget.groupId).set({'contribution': amt, 'cycle': cycle, 'color': picked.value, 'updatedBy': widget.currentUser['fullName']}, SetOptions(merge: true));
         setState(() { cashGroups[widget.groupId]!.contribution = amt; cashGroups[widget.groupId]!.cycle = cycle; cashGroups[widget.groupId]!.color = picked; });
         if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Cash round settings saved for Group ${widget.groupId}")));
       }, child: const Text("SAVE CASH ROUND SETTINGS", style: TextStyle(color: Colors.white)))),
