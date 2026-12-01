@@ -500,7 +500,7 @@ class _GeneralSettings extends State<GeneralSettings> {
   }
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text("General Settings - Executives"), backgroundColor: Colors.orange),
+   appBar: AppBar(leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)), title: const Text("General Settings - Executives"), backgroundColor: Colors.orange),
     body: Column(children: [
       Padding(
         padding: const EdgeInsets.all(12),
@@ -909,26 +909,33 @@ Widget buildSecretary(List<QueryDocumentSnapshot> members) {
 
     sendPushToGroup(gid, "🎁 Cash RECEIVED - Group $gid", "$name is Receiver No.$receiverNo - received ${fmt(total)} UGX from $paidCount members - Cash Round No.$roundNo", widget.currentUser['fullName']);
 
-    // 4. CHECK IF ROUND FINISHED - Everyone in group has received?
+        // 4. CHECK IF ROUND FINISHED - Everyone in group has received?
     var membersSnap = await FirebaseFirestore.instance.collection('members').get();
     var allInGroup = membersSnap.docs.where((d) => inGroup(d.data() as Map<String, dynamic>, gid)).toList();
     var recAfter = await FirebaseFirestore.instance.collection('cash_received').where('groupId', isEqualTo: gid).where('roundId', isEqualTo: r).get();
     if (recAfter.docs.length >= allInGroup.length && allInGroup.isNotEmpty) {
-      // Save this round to PAST and start next round
+      // SAVE THIS ROUND TO PAST - so it shows in Past even same week
+      await FirebaseFirestore.instance.collection('past_rounds').doc("${gid}_$roundNo").set({
+        'groupId': gid,
+        'roundNumber': roundNo,
+        'roundId': r,
+        'receiverCount': recAfter.docs.length,
+        'finishedAt': FieldValue.serverTimestamp(),
+      });
+      // AUTO NEXT ROUND - Round No. +1 immediately, don't wait for Sunday/month
       await FirebaseFirestore.instance.collection('cash_round_settings').doc(gid).set({
         'roundNumber': roundNo + 1,
         'lastFinishedRound': roundNo,
         'lastFinishedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("🎉 Cash Round No.$roundNo FINISHED! All received. Round No.${roundNo + 1} started!"), backgroundColor: Colors.green, duration: const Duration(seconds: 4)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("🎉 Cash Round No.$roundNo FINISHED! All received. Round No.${roundNo + 1} started! Check PAST tab."), backgroundColor: Colors.green, duration: const Duration(seconds: 4)));
       return;
     }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("$name - Receiver No.$receiverNo - RECEIVED ${fmt(total)} UGX from $paidCount PAID members - Round No.$roundNo")));
   }
-
   // UNDO RECEIVED
   Future<void> unmarkReceived(String mid, String name) async {
     if (!isExec) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Only executives can undo"))); return; }
@@ -1080,7 +1087,9 @@ Widget buildSecretary(List<QueryDocumentSnapshot> members) {
   }
   @override Widget build(BuildContext context) {
     var cfg = cashGroups[widget.groupId]!;
-    return Scaffold(appBar: AppBar(backgroundColor: cfg.color, foregroundColor: Colors.white, title: Text("Group ${widget.groupId} - ${roundLabel(widget.groupId)}"),
+return Scaffold(appBar: AppBar(
+  leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context)),
+  backgroundColor: cfg.color, foregroundColor: Colors.white, title: Text("Group ${widget.groupId} - ${roundLabel(widget.groupId)}"),
   actions: [
     // STEP 5: Unread chat badge
     StreamBuilder<QuerySnapshot>(
@@ -1310,43 +1319,53 @@ Widget buildReceived(List<QueryDocumentSnapshot> all, Set<String> paidIds) {
         },
       );
     });
-  }    
+  }  
+
   Widget buildPast() {
-    String currentR = currentRoundId(widget.groupId);
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('cash_received').where('groupId', isEqualTo: widget.groupId).orderBy('receivedAt', descending: true).snapshots(),
       builder: (ctx, recSnap) {
         if (!recSnap.hasData) return const Center(child: CircularProgressIndicator());
-        Map<String, List<Map<String, dynamic>>> byRound = {};
-        for (var d in recSnap.data!.docs) {
-          var v = d.data() as Map<String, dynamic>;
-          String key = "${v['roundNumber'] ?? 1}__${v['roundId'] ?? ''}";
-          byRound.putIfAbsent(key, () => []).add(v);
-        }
-        var keys = byRound.keys.where((k) => !k.endsWith("__$currentR")).toList();
-        keys.sort((a, b) => int.parse(b.split("__")[0]).compareTo(int.parse(a.split("__")[0])));
-        if (keys.isEmpty) {
-          return const Center(child: Padding(padding: EdgeInsets.all(20), child: Text("No past rounds yet.\nFinish Cash Round No.1 and it will appear here.", textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 16))));
-        }
-        return ListView(children: [
-          const Padding(padding: EdgeInsets.all(12), child: Text("📚 PAST CASH ROUNDS - Finished", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17))),
-          ...keys.map((key) {
-            var list = byRound[key]!;
-            int roundNo = int.parse(key.split("__")[0]);
-            String roundId = key.split("__")[1];
-            int totalGiven = 0;
-            for (var v in list) { totalGiven += ((v['amount'] ?? 0) as int); }
-            return Card(color: Colors.grey[100], child: ExpansionTile(
-              leading: CircleAvatar(backgroundColor: Colors.purple, child: Text("$roundNo", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
-              title: Text("Cash Round No.$roundNo", style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text("Date: $roundId • ${list.length} receiver(s) • Total: ${fmt(totalGiven)} UGX"),
-              children: list.map((v) => ListTile(leading: const Icon(Icons.card_giftcard, color: Colors.green), title: Text("${v['memberName']} - Receiver No.${v['receiverNumber'] ?? '-'}"), subtitle: Text("Received ${fmt((v['amount'] ?? 0) as int)} UGX from ${v['paidCount'] ?? '-'} PAID members"), trailing: const Icon(Icons.check_circle, color: Colors.green))).toList(),
-            ));
-          }),
-        ]);
+        return StreamBuilder<DocumentSnapshot>(
+          stream: FirebaseFirestore.instance.collection('cash_round_settings').doc(widget.groupId).snapshots(),
+          builder: (ctx2, setSnap) {
+            int currentRoundNo = 1;
+            if (setSnap.hasData && setSnap.data!.exists) {
+              currentRoundNo = (setSnap.data!.data() as Map<String, dynamic>)['roundNumber'] ?? 1;
+            }
+            // PAST = any roundNumber LESS than current roundNumber
+            Map<int, List<Map<String, dynamic>>> byRound = {};
+            for (var d in recSnap.data!.docs) {
+              var v = d.data() as Map<String, dynamic>;
+              int rn = (v['roundNumber'] ?? 1) as int;
+              if (rn < currentRoundNo) {
+                byRound.putIfAbsent(rn, () => []).add(v);
+              }
+            }
+            if (byRound.isEmpty) {
+              return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text("No past rounds yet.\nFinish Cash Round No.$currentRoundNo and it will appear here.", textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 16))));
+            }
+            var keys = byRound.keys.toList()..sort((a, b) => b.compareTo(a));
+            return ListView(children: [
+              const Padding(padding: EdgeInsets.all(12), child: Text("📚 PAST CASH ROUNDS - Finished", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17))),
+              ...keys.map((roundNo) {
+                var list = byRound[roundNo]!;
+                int totalGiven = 0;
+                for (var v in list) { totalGiven += ((v['amount'] ?? 0) as int); }
+                return Card(color: Colors.grey[100], child: ExpansionTile(
+                  leading: CircleAvatar(backgroundColor: Colors.purple, child: Text("$roundNo", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+                  title: Text("Cash Round No.$roundNo", style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text("${list.length} receiver(s) • Total: ${fmt(totalGiven)} UGX"),
+                  children: list.map((v) => ListTile(leading: const Icon(Icons.card_giftcard, color: Colors.green), title: Text("${v['memberName']} - Receiver No.${v['receiverNumber'] ?? '-'}"), subtitle: Text("Received ${fmt((v['amount'] ?? 0) as int)} UGX from ${v['paidCount'] ?? '-'} PAID members"), trailing: const Icon(Icons.check_circle, color: Colors.green))).toList(),
+                ));
+              }),
+            ]);
+          },
+        );
       },
     );
   }
+  Future<void> markChatAsRead() async {
   Future<void> markChatAsRead() async {
   try {
     var q = await FirebaseFirestore.instance.collection('group_chats')
